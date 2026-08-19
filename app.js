@@ -5,6 +5,30 @@
    ============================================================= */
 'use strict';
 
+import * as nube from './datos.js';
+
+/* Modo de trabajo: con base de datos compartida o solo en este navegador */
+const MODO = { nube: false, listo: false };
+const enNube = () => MODO.nube && MODO.listo;
+
+function marcarEstado(estado, texto) {
+  const el = $('#nube-estado');
+  if (!el) return;
+  el.classList.toggle('malo', estado === 'malo');
+  el.classList.toggle('local', estado === 'local');
+  el.textContent = texto || (estado === 'malo' ? 'Sin guardar' : estado === 'local' ? 'Solo aquí' : 'Conectado');
+}
+async function sincronizar(fn, etiqueta) {
+  if (!enNube()) return;
+  try {
+    await fn();
+    marcarEstado('bien');
+  } catch (e) {
+    marcarEstado('malo');
+    toast(`No se pudo guardar ${etiqueta} en la base: ${esc(e.message)}`);
+  }
+}
+
 const KEY = 'consultorio.fisio.v1';
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -34,7 +58,9 @@ const PALETA = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)',
 
 /* ---------- Utilidades ---------- */
 const pad = n => String(n).padStart(2, '0');
-const uid = p => p + Math.random().toString(36).slice(2, 9);
+// Identificadores compatibles con Postgres (uuid), para que el mismo id sirva local y en la nube
+const uid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'ffffffff-ffff-4fff-8fff-' + Date.now().toString(16).padStart(12, '0'));
 const hoy = () => new Date();
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const HOY = iso(hoy());
@@ -546,6 +572,7 @@ function mover(id, estado, silencio) {
     if (!silencio) toast('Sesión devuelta a <b>pendiente en atender</b>');
   }
   guardar(); pintar(id);
+  sincronizar(() => nube.guardarSesion(s), 'el cambio de estado');
 }
 function iniciar(id) {
   const s = DB.sesiones.find(x => x.id === id); if (!s || s.inicio) return;
@@ -554,6 +581,7 @@ function iniciar(id) {
   guardar();
   toast(`Cronómetro iniciado para <b>${esc(pacDe(s.pid).nombre)}</b> · esperó ${fDur(s.esperaMin)}`);
   pintar(id);
+  sincronizar(() => nube.guardarSesion(s), 'el inicio de atención');
 }
 
 /* ---------- FLIP: reordena con animación ---------- */
@@ -765,6 +793,7 @@ function guardarPerfil() {
   });
   guardar();
   renderPerfil();
+  sincronizar(() => nube.guardarPerfil(DB.perfil), 'el perfil');
   toast('Perfil del consultorio actualizado');
 }
 function cargarLogo(file) {
@@ -777,6 +806,7 @@ function cargarLogo(file) {
     try {
       guardar();
       renderPerfil();
+      sincronizar(() => nube.guardarPerfil(DB.perfil), 'el logo');
       toast('Logo actualizado');
     } catch (e) {
       DB.perfil.logo = null;
@@ -1041,6 +1071,7 @@ function guardarSesion() {
 
   if (!previa) DB.sesiones.push(s);
   guardar();
+  sincronizar(() => nube.guardarSesion(s), 'la sesión');
   $('#m-sesion').classList.remove('on');
   const nombre = esc(pacDe(pid).nombre);
   if (previa) {
@@ -1059,6 +1090,7 @@ function eliminarSesion(id) {
   if (!confirm(`¿Eliminar la sesión del ${fFecha(s.fecha)} de ${pacDe(s.pid).nombre}? No se puede deshacer.`)) return;
   DB.sesiones = DB.sesiones.filter(x => x.id !== id);
   guardar();
+  sincronizar(() => nube.borrarSesion(id), 'la eliminación');
   $('#m-sesion').classList.remove('on');
   renderTodo(); refrescarDrawer();
   toast('Sesión eliminada');
@@ -1105,6 +1137,7 @@ function guardarPaciente() {
     DB.pacientes.unshift(p);
   }
   guardar();
+  sincronizar(() => nube.guardarPaciente(p), 'el expediente');
   $('#m-paciente').classList.remove('on');
   ui.editPac = null;
   renderTodo();
@@ -1115,6 +1148,7 @@ function archivarPaciente(pid) {
   const p = pacDe(pid); if (!p) return;
   p.activo = p.activo === false;
   guardar(); renderTodo();
+  sincronizar(() => nube.guardarPaciente(p), 'el archivado');
   toast(`<b>${esc(p.nombre)}</b> ${p.activo === false ? 'archivado' : 'reactivado'}`);
 }
 function eliminarPaciente(pid) {
@@ -1124,6 +1158,7 @@ function eliminarPaciente(pid) {
   DB.pacientes = DB.pacientes.filter(x => x.id !== pid);
   DB.sesiones = DB.sesiones.filter(s => s.pid !== pid);
   guardar(); cerrarDrawer(); renderTodo();
+  sincronizar(() => nube.borrarPaciente(pid), 'la eliminación del expediente');
   toast(`Expediente de <b>${esc(p.nombre)}</b> eliminado`);
 }
 
@@ -1151,8 +1186,10 @@ function guardarServicio() {
   const activo = $('#sv-activo').checked;
   const edit = ui.editSvc ? svc(ui.editSvc) : null;
   if (edit) Object.assign(edit, { nombre, color, activo });
-  else DB.servicios.push({ id: uid('sv'), nombre, color, activo });
+  else DB.servicios.push({ id: uid(), nombre, color, activo });
   guardar();
+  const guardado = edit || DB.servicios[DB.servicios.length - 1];
+  sincronizar(() => nube.guardarServicio(guardado, DB.servicios.indexOf(guardado)), 'el servicio');
   $('#m-servicio').classList.remove('on');
   ui.editSvc = null;
   renderTodo();
@@ -1162,6 +1199,7 @@ function alternarServicio(id) {
   const s = svc(id); if (!s) return;
   s.activo = s.activo === false;
   guardar(); renderTodo();
+  sincronizar(() => nube.guardarServicio(s, DB.servicios.indexOf(s)), 'el servicio');
   toast(`<b>${esc(s.nombre)}</b> ${s.activo === false ? 'desactivado' : 'disponible'}`);
 }
 function eliminarServicio(id) {
@@ -1174,6 +1212,7 @@ function eliminarServicio(id) {
   if (!confirm(`¿Eliminar el servicio “${s.nombre}”?`)) return;
   DB.servicios = DB.servicios.filter(x => x.id !== id);
   guardar();
+  sincronizar(() => nube.borrarServicio(id), 'la eliminación del servicio');
   $('#m-servicio').classList.remove('on');
   renderTodo();
   toast('Servicio eliminado');
@@ -1200,8 +1239,10 @@ function guardarTerapeuta() {
   const datos = { nombre, esp: $('#te-esp').value.trim(), cedula: $('#te-cedula').value.trim(), activo: $('#te-activo').checked };
   const edit = ui.editTer ? tera(ui.editTer) : null;
   if (edit) Object.assign(edit, datos);
-  else DB.terapeutas.push({ id: uid('t'), ...datos });
+  else DB.terapeutas.push({ id: uid(), ...datos });
   guardar();
+  const guardado = edit || DB.terapeutas[DB.terapeutas.length - 1];
+  sincronizar(() => nube.guardarTerapeuta(guardado), 'el fisioterapeuta');
   $('#m-terapeuta').classList.remove('on');
   ui.editTer = null;
   renderTodo();
@@ -1211,6 +1252,7 @@ function alternarTerapeuta(id) {
   const t = tera(id); if (!t) return;
   t.activo = t.activo === false;
   guardar(); renderTodo();
+  sincronizar(() => nube.guardarTerapeuta(t), 'el fisioterapeuta');
   toast(`<b>${esc(t.nombre)}</b> ${t.activo === false ? 'marcado como inactivo' : 'activo'}`);
 }
 function eliminarTerapeuta(id) {
@@ -1223,6 +1265,7 @@ function eliminarTerapeuta(id) {
   if (!confirm(`¿Eliminar a ${t.nombre} del equipo?`)) return;
   DB.terapeutas = DB.terapeutas.filter(x => x.id !== id);
   guardar();
+  sincronizar(() => nube.borrarTerapeuta(id), 'la eliminación del fisioterapeuta');
   $('#m-terapeuta').classList.remove('on');
   renderTodo();
   toast('Fisioterapeuta eliminado');
@@ -1280,6 +1323,7 @@ function enviarCorreo(pid, sid) {
   if (!verificarEnvio(p)) return;
   const asunto = `Tu ficha de sesión · ${DB.perfil.nombre || 'Consultorio Fisio'}`;
   location.href = `mailto:${encodeURIComponent(p.correo)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(textoFicha(p, s))}`;
+  sincronizar(() => nube.registrarEnvio(s, p, 'correo', p.correo), 'la bitácora de envío');
   toast(`Correo preparado para <b>${esc(p.nombre)}</b>: revísalo y envíalo`);
 }
 function enviarWhatsApp(pid, sid) {
@@ -1291,6 +1335,7 @@ function enviarWhatsApp(pid, sid) {
   if (dig.length === 10) dig = '52' + dig;                 // sin lada de país: se asume México
   if (!verificarEnvio(p)) return;
   window.open(`https://wa.me/${dig}?text=${encodeURIComponent(textoFicha(p, s))}`, '_blank', 'noopener');
+  sincronizar(() => nube.registrarEnvio(s, p, 'whatsapp', dig), 'la bitácora de envío');
   toast(`WhatsApp abierto para <b>${esc(p.nombre)}</b>`);
 }
 
@@ -1412,6 +1457,7 @@ function importarRespaldo(file, modo) {
     }
     guardar();
     renderTodo();
+    sincronizar(() => nube.subirTodo(DB, { limpiar: modo === 'reemplazar' }), 'el respaldo importado');
   };
   fr.onerror = () => toast('No se pudo leer el archivo');
   fr.readAsText(file);
@@ -1573,7 +1619,9 @@ $('#pf-zona').addEventListener('click', () => $('#pf-file').click());
 $('#pf-file').addEventListener('change', e => { cargarLogo(e.target.files[0]); e.target.value = ''; });
 $('#pf-quitar').addEventListener('click', e => {
   e.stopPropagation();
-  DB.perfil.logo = null; guardar(); renderPerfil(); toast('Logo retirado');
+  DB.perfil.logo = null; guardar(); renderPerfil();
+  sincronizar(() => nube.guardarPerfil(DB.perfil), 'el perfil');
+  toast('Logo retirado');
 });
 ['dragover', 'dragleave', 'drop'].forEach(ev => $('#pf-zona').addEventListener(ev, e => {
   e.preventDefault();
@@ -1592,6 +1640,10 @@ $('#file-import').addEventListener('change', e => {
   e.target.value = '';
 });
 $('#dat-demo').addEventListener('click', () => {
+  if (enNube()) {
+    toast('Con la base de datos conectada no se usan datos de ejemplo');
+    return;
+  }
   if (!confirm('¿Restaurar los datos de ejemplo? Se perderá lo que hayas capturado en este navegador.')) return;
   localStorage.removeItem(KEY);
   DB = cargar();
@@ -1599,9 +1651,13 @@ $('#dat-demo').addEventListener('click', () => {
   toast('Datos de ejemplo restaurados');
 });
 $('#dat-wipe').addEventListener('click', () => {
-  if (!confirm('¿Borrar TODOS los pacientes y sesiones? Quedará el consultorio vacío. No se puede deshacer.')) return;
+  const aviso = enNube()
+    ? '¿Borrar TODOS los pacientes y sesiones de la base de datos? Afecta a TODAS las computadoras del consultorio y no se puede deshacer.'
+    : '¿Borrar TODOS los pacientes y sesiones? Quedará el consultorio vacío. No se puede deshacer.';
+  if (!confirm(aviso)) return;
   DB.pacientes = []; DB.sesiones = [];
   guardar(); cerrarDrawer(); renderTodo();
+  sincronizar(() => nube.subirTodo(DB, { limpiar: true }), 'el borrado');
   toast('Datos borrados: el consultorio quedó vacío');
 });
 
@@ -1688,8 +1744,144 @@ function tema(t) {
 }
 $('#theme').addEventListener('click', () => tema(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 
+/* =============================================================
+   ACCESO Y ARRANQUE
+   ============================================================= */
+let modoRegistro = false;
+
+function errorAcceso(msg) {
+  const el = $('#acc-error');
+  el.hidden = !msg;
+  el.textContent = msg || '';
+}
+function pintarAcceso() {
+  $('#acc-title').textContent = modoRegistro ? 'Crea la cuenta del consultorio' : 'Inicia sesión';
+  $('#acc-sub').textContent = modoRegistro
+    ? 'Esta será la cuenta con la que recepción entre desde cualquier computadora.'
+    : 'Los expedientes están protegidos: se necesita una cuenta del consultorio.';
+  $('#acc-entrar').textContent = modoRegistro ? 'Crear cuenta y entrar' : 'Entrar';
+  $('#acc-modo').textContent = modoRegistro
+    ? 'Ya tengo cuenta: iniciar sesión'
+    : 'Primera vez: crear la cuenta del consultorio';
+  $('#acc-pass').autocomplete = modoRegistro ? 'new-password' : 'current-password';
+  const pf = DB.perfil || {};
+  $('#acc-nombre').textContent = pf.nombre || 'Consultorio Fisio';
+  if (pf.logo) {
+    $('#acc-logo').classList.add('limpio');
+    $('#acc-logo').innerHTML = `<img src="${pf.logo}" alt="">`;
+  }
+  errorAcceso('');
+}
+function mostrarAcceso() {
+  pintarAcceso();
+  $('#acceso').classList.add('on');
+  setTimeout(() => $('#acc-mail').focus(), 120);
+}
+function modoLocal(motivo) {
+  MODO.nube = false; MODO.listo = false;
+  $('#acceso').classList.remove('on');
+  $('#nube-barra').hidden = false;
+  $('#nube-salir').hidden = true;
+  marcarEstado('local', 'Solo aquí');
+  renderTodo();
+  if (motivo) toast(motivo);
+}
+async function abrirPanel() {
+  $('#acc-entrar').textContent = 'Cargando…';
+  try {
+    const d = await nube.cargarTodo();
+    DB = migrar(d);
+    guardar();
+    MODO.listo = true;
+    $('#acceso').classList.remove('on');
+    $('#nube-barra').hidden = false;
+    marcarEstado('bien');
+    renderTodo();
+    escucharCambios();
+  } catch (e) {
+    MODO.listo = false;
+    errorAcceso('No se pudo leer la base de datos: ' + e.message);
+    $('#acc-entrar').textContent = modoRegistro ? 'Crear cuenta y entrar' : 'Entrar';
+    throw e;
+  }
+}
+async function accionAcceso() {
+  const correo = $('#acc-mail').value.trim();
+  const clave = $('#acc-pass').value;
+  if (!correoValido(correo)) { errorAcceso('Escribe un correo válido'); return; }
+  if (clave.length < 6) { errorAcceso('La contraseña debe tener al menos 6 caracteres'); return; }
+  errorAcceso('');
+  const btn = $('#acc-entrar');
+  btn.textContent = 'Un momento…';
+  try {
+    if (modoRegistro) {
+      await nube.registrar(correo, clave);
+      const u = await nube.usuario();
+      if (!u) {                                   // el proyecto pide confirmar por correo
+        errorAcceso('Cuenta creada. Revisa el correo para confirmarla y luego inicia sesión.');
+        modoRegistro = false; pintarAcceso();
+        return;
+      }
+    } else {
+      await nube.entrar(correo, clave);
+    }
+    await abrirPanel();
+    toast(`Bienvenida a <b>${esc(DB.perfil.nombre || 'tu consultorio')}</b>`);
+  } catch (e) {
+    errorAcceso(e.message);
+    btn.textContent = modoRegistro ? 'Crear cuenta y entrar' : 'Entrar';
+  }
+}
+$('#acc-entrar').addEventListener('click', accionAcceso);
+$('#acc-pass').addEventListener('keydown', e => { if (e.key === 'Enter') accionAcceso(); });
+$('#acc-mail').addEventListener('keydown', e => { if (e.key === 'Enter') $('#acc-pass').focus(); });
+$('#acc-modo').addEventListener('click', () => { modoRegistro = !modoRegistro; pintarAcceso(); });
+$('#acc-local').addEventListener('click', () => {
+  if (!confirm('Vas a trabajar solo en esta computadora: lo que captures no se compartirá con el consultorio. ¿Continuar?')) return;
+  modoLocal('Modo local: los datos se quedan en este navegador');
+});
+$('#nube-salir').addEventListener('click', async () => {
+  if (!confirm('¿Cerrar sesión?')) return;
+  try { await nube.salir(); } catch (e) { }
+  location.reload();
+});
+
+/* Cambios hechos en otra computadora */
+let recargando = null;
+function escucharCambios() {
+  try {
+    nube.escuchar(() => {
+      if (recargando) clearTimeout(recargando);
+      recargando = setTimeout(refrescarDesdeNube, 1800);
+    });
+  } catch (e) { /* sin tiempo real: se refresca al volver a la pestaña */ }
+}
+async function refrescarDesdeNube() {
+  if (!enNube()) return;
+  if (drag || $$('.modal.on').length || $('#pal').classList.contains('on')) return;
+  try {
+    DB = migrar(await nube.cargarTodo());
+    guardar();
+    renderTodo();
+    refrescarDrawer();
+    marcarEstado('bien');
+  } catch (e) { marcarEstado('malo'); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refrescarDesdeNube(); });
+
 /* Arranque */
 let temaGuardado = null;
 try { temaGuardado = localStorage.getItem(KEY + '.tema'); } catch (e) { }
 tema(temaGuardado || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-renderTodo();
+
+(async function arrancar() {
+  if (!nube.CFG.url || !nube.CFG.key) { modoLocal(); return; }
+  MODO.nube = true;
+  try {
+    const u = await nube.usuario();
+    if (u) await abrirPanel();
+    else mostrarAcceso();
+  } catch (e) {
+    modoLocal('Sin conexión con la base de datos: trabajando solo en esta computadora');
+  }
+})();

@@ -81,6 +81,10 @@
         <button class="mini" id="theme"><svg><use href="#i-moon"/></svg> Tema</button>
         <button class="mini" id="go-datos"><svg><use href="#i-box"/></svg> Respaldo</button>
       </div>
+      <div class="mini-btns" id="nube-barra" hidden>
+        <span class="mini estado" id="nube-estado" title="Estado de la conexión">Conectado</span>
+        <button class="mini" id="nube-salir" title="Cerrar sesión">Salir</button>
+      </div>
     </div>
   </aside>
 
@@ -519,7 +523,34 @@
   </div>
 </div>
 
+<!-- ================= Acceso ================= -->
+<div class="acceso" id="acceso">
+  <div class="acc-box">
+    <div class="acc-marca">
+      <div class="mark" id="acc-logo"><svg><use href="#i-pulse"/></svg></div>
+      <div>
+        <b id="acc-nombre">Consultorio Fisio</b>
+        <span>Expedientes clínicos</span>
+      </div>
+    </div>
+    <h2 id="acc-title">Inicia sesión</h2>
+    <p class="sub" id="acc-sub">Los expedientes están protegidos: se necesita una cuenta del consultorio.</p>
+    <div class="form">
+      <div class="g wide"><label for="acc-mail">Correo</label>
+        <input class="inp" id="acc-mail" type="email" autocomplete="username" placeholder="recepcion@consultorio.com"></div>
+      <div class="g wide"><label for="acc-pass">Contraseña</label>
+        <input class="inp" id="acc-pass" type="password" autocomplete="current-password" placeholder="Mínimo 6 caracteres"></div>
+    </div>
+    <div class="acc-error" id="acc-error" hidden></div>
+    <button class="btn pri" id="acc-entrar" style="width:100%;margin-top:16px">Entrar</button>
+    <div class="acc-pie">
+      <button class="enlace" id="acc-modo">Primera vez: crear la cuenta del consultorio</button>
+      <button class="enlace" id="acc-local">Trabajar solo en esta computadora</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts"></div>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>
